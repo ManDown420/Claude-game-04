@@ -1,0 +1,475 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Emberfall</title>
+<meta name="description" content="Emberfall: a village survival and resource management game. Keep the hearth burning through the winters and light the Great Lantern.">
+<meta name="theme-color" content="#1b1626">
+<style>
+:root{--bg:#17131f;--card:#241e30;--line:#3a3149;--ink:#f3ece0;--dim:#b4a8c0;--ember:#ff9a3c;--gold:#ffd36b;--bad:#ff6b5e;--good:#7fe08a;--ice:#9fd4ff}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.4 "Trebuchet MS",system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+#app{max-width:560px;margin:0 auto;padding-bottom:70px}
+canvas{display:block;width:100%;height:210px;background:#20304a}
+.hud{position:sticky;top:0;z-index:4;background:var(--bg);padding:6px 10px 6px;border-bottom:1px solid var(--line)}
+.row{display:flex;align-items:center;gap:8px}
+.when{flex:1;font-weight:700}
+.when small{display:block;font-weight:400;color:var(--dim);font-size:12px}
+.spd button{min-width:40px;min-height:36px;padding:4px 6px;font-size:13px}
+.spd button.on{background:var(--ember);color:#2a1200;font-weight:700}
+.res{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;margin-top:6px}
+.r{background:var(--card);border-radius:10px;padding:4px 7px;font-size:13px;line-height:1.2}
+.r b{font-size:15px}
+.r .d{font-size:11px}
+.r .cap{color:var(--dim);font-size:11px}
+.pos{color:var(--good)}.neg{color:var(--bad)}
+.warn{margin-top:6px;padding:6px 9px;border-radius:10px;background:#3b2a12;color:#ffdca8;font-size:13px}
+.warn.bad{background:#4a1b1b;color:#ffc3bb}
+.warn.ok{background:#173322;color:#c6f3cd}
+button{font:inherit;color:inherit;border:0;border-radius:10px;background:#3a3149;padding:8px 10px;min-height:44px;cursor:pointer}
+button.p{background:var(--ember);color:#2a1200;font-weight:700}
+button:disabled{opacity:.38}
+button:focus-visible{outline:2px solid var(--gold)}
+main{padding:8px 10px}
+.card{background:var(--card);border-radius:14px;padding:8px 12px;margin-bottom:8px}
+.it{display:flex;align-items:center;gap:8px;padding:8px 0;border-top:1px solid var(--line)}
+.it:first-child{border-top:0}
+.it .t{flex:1}
+.it .t b{display:block}
+.muted{color:var(--dim);font-size:13px}
+.cnt{min-width:46px;text-align:center;font-weight:700;font-size:17px}
+.cnt small{display:block;font-weight:400;color:var(--dim);font-size:11px}
+.pm button{min-width:44px;font-size:20px;padding:4px}
+.bar{height:6px;background:#120f18;border-radius:3px;overflow:hidden;margin-top:4px}
+.bar i{display:block;height:100%;background:var(--ember)}
+nav{position:fixed;left:0;right:0;bottom:0;z-index:5;background:#120f18;border-top:1px solid var(--line);display:flex;justify-content:center}
+nav div{display:flex;width:100%;max-width:560px}
+nav button{flex:1;background:none;border-radius:0;color:var(--dim);font-size:14px;padding:10px 2px 14px}
+nav button.on{color:var(--gold);font-weight:700}
+.log p{margin:0;padding:5px 0;border-top:1px solid var(--line);font-size:13px}
+.log p:first-child{border-top:0}
+.log p span{color:var(--dim);margin-right:5px}
+.log .bad{color:#ffb4aa}.log .good{color:#b9f1c0}
+.sheet{position:fixed;inset:0;z-index:9;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;padding:16px}
+.sheet>div{background:var(--card);border-radius:16px;padding:16px;max-width:460px;max-height:90vh;overflow:auto}
+.sheet h2{margin:0 0 8px;color:var(--gold)}
+.tag{font-size:11px;padding:1px 6px;border-radius:8px;background:#120f18;color:var(--dim);margin-left:4px;font-weight:400}
+</style>
+</head>
+<body>
+<div id="app">
+  <canvas id="scene" aria-label="Your village"></canvas>
+  <div class="hud" id="hud"></div>
+  <main id="main"></main>
+</div>
+<nav><div id="nav"></div></nav>
+<div id="sheet"></div>
+<script>
+{
+const VERSION = "1.0";
+const SAVE = "emberfall_save_v1";
+const SEASON_DAYS = 20, SEASONS = ["Spring", "Summer", "Autumn", "Winter"];
+const SPEEDS = [0, 1, 2, 4];
+const DAY_SEC = 1.1;
+const rnd = Math.random, clamp = (v, a, b) => Math.max(a, Math.min(b, v)), ri = (a, b) => a + Math.floor(rnd() * (b - a + 1));
+const fmt = n => Math.abs(n) >= 1000 ? (n / 1000).toFixed(1) + "k" : Math.abs(n) < 10 && n % 1 ? n.toFixed(1) : Math.round(n) + "";
+const sgn = n => (n >= 0 ? "+" : "−") + fmt(Math.abs(n));
+
+// ---------------------------------------------------------------- data
+const RES = [
+  { k: "food", n: "Food", c: "#ffcf7a" }, { k: "wood", n: "Wood", c: "#d39a5b" }, { k: "stone", n: "Stone", c: "#b9bfcc" },
+  { k: "tools", n: "Tools", c: "#9fd4ff" }, { k: "know", n: "Knowledge", c: "#d3a6ff" },
+];
+// season multipliers: [spring, summer, autumn, winter]
+const JOBS = [
+  { k: "farmer", n: "Farmer", b: "farm", per: 4, out: { food: 2.6 }, sea: [1, 1.3, 1.5, 0], d: "Food, but nothing grows in winter." },
+  { k: "fisher", n: "Fisher", b: "dock", per: 3, out: { food: 1.3 }, sea: [1, 1, 1, 0.5], d: "Food all year; half catch through the ice." },
+  { k: "woodcutter", n: "Woodcutter", b: "camp", per: 5, out: { wood: 2 }, sea: [1, 1, 1, 0.6], d: "Wood for building and the hearth." },
+  { k: "quarrier", n: "Quarrier", b: "quarry", per: 4, out: { stone: 1.2 }, sea: [1, 1, 1, 0.6], d: "Stone for sturdier buildings." },
+  { k: "smith", n: "Smith", b: "forge", per: 2, out: { tools: 0.5 }, use: { wood: 1, stone: 0.5 }, sea: [1, 1, 1, 1], d: "Turns wood and stone into tools." },
+  { k: "scholar", n: "Scholar", b: "library", per: 3, out: { know: 0.6 }, sea: [1, 1, 1, 1], d: "Knowledge for research." },
+  { k: "builder", n: "Builder", b: null, per: 0, out: {}, sea: [1, 1, 1, 0.7], d: "Works on the construction queue." },
+];
+const JK = Object.fromEntries(JOBS.map(j => [j.k, j]));
+const BUILDS = [
+  { k: "hut", n: "Hut", cost: { wood: 25 }, work: 10, d: "Houses 4 villagers." },
+  { k: "farm", n: "Farm", cost: { wood: 30 }, work: 12, d: "4 farmer jobs." },
+  { k: "camp", n: "Lumber camp", cost: { wood: 20 }, work: 8, d: "5 woodcutter jobs." },
+  { k: "dock", n: "Fishing dock", cost: { wood: 45 }, work: 15, d: "3 fisher jobs. Fish keep biting in winter." },
+  { k: "quarry", n: "Quarry", cost: { wood: 40 }, work: 15, d: "4 quarrier jobs." },
+  { k: "granary", n: "Granary", cost: { wood: 40, stone: 20 }, work: 18, d: "+200 food storage, and food spoils slower." },
+  { k: "shed", n: "Storehouse", cost: { wood: 35, stone: 15 }, work: 14, d: "+200 wood and +120 stone storage." },
+  { k: "forge", n: "Forge", cost: { wood: 40, stone: 40 }, work: 25, d: "2 smith jobs. +50 tool storage." },
+  { k: "library", n: "Library", cost: { wood: 60, stone: 40, tools: 10 }, work: 30, d: "3 scholar jobs." },
+  { k: "stonehouse", n: "Stone house", cost: { stone: 60, tools: 6 }, work: 22, d: "Houses 8 and keeps warm: −0.15 hearth wood a day.", req: "masonry" },
+  { k: "lantern", n: "The Great Lantern", cost: { wood: 400, stone: 400, tools: 80 }, work: 250, d: "A beacon to end the long dark. Light it to win.", req: "lantern", max: 1 },
+];
+const BK = Object.fromEntries(BUILDS.map(b => [b.k, b]));
+const TECH = [
+  { k: "axes", n: "Sharp axes", c: 20, d: "Woodcutters +30%." },
+  { k: "rotation", n: "Crop rotation", c: 25, d: "Farmers +30%." },
+  { k: "picks", n: "Iron picks", c: 30, d: "Quarriers +40%." },
+  { k: "smoke", n: "Smokehouse", c: 30, d: "Fishers keep a full catch in winter; food spoils slower." },
+  { k: "insul", n: "Insulation", c: 40, d: "The hearth burns 30% less wood." },
+  { k: "herbs", n: "Herbal medicine", c: 35, d: "Half as many deaths from cold, hunger and sickness." },
+  { k: "masonry", n: "Masonry", c: 45, d: "Unlocks stone houses." },
+  { k: "bellows", n: "Bellows", c: 50, d: "Smiths +50%, and tools wear 30% slower." },
+  { k: "lantern", n: "Lantern design", c: 90, d: "Plans for the Great Lantern." },
+];
+const TK = Object.fromEntries(TECH.map(t => [t.k, t]));
+
+// ---------------------------------------------------------------- state
+let S, ui = { tab: "jobs" };
+function newState() {
+  return {
+    v: 1, day: 0, speed: 1, intro: false, over: null,
+    pop: 6, res: { food: 100, wood: 60, stone: 0, tools: 30, know: 0 },
+    built: { hut: 2, farm: 1, camp: 1 }, queue: [], jobs: { farmer: 3, woodcutter: 2, builder: 1 },
+    tech: {}, growT: 0, blizzard: 0, log: [], hist: [], stats: { born: 0, lost: 0 },
+  };
+}
+const season = (d = S.day) => Math.floor(d / SEASON_DAYS) % 4;
+const year = (d = S.day) => Math.floor(d / (SEASON_DAYS * 4)) + 1;
+const sday = (d = S.day) => d % SEASON_DAYS + 1;
+const housing = () => (S.built.hut || 0) * 4 + (S.built.stonehouse || 0) * 8;
+const caps = () => ({ food: 250 + (S.built.granary || 0) * 200, wood: 150 + (S.built.shed || 0) * 200, stone: 80 + (S.built.shed || 0) * 120, tools: 50 + (S.built.forge || 0) * 50, know: 9999 });
+const slots = j => j.b ? (S.built[j.b] || 0) * j.per : 999;
+const assigned = () => Object.values(S.jobs).reduce((a, b) => a + b, 0);
+const idle = () => S.pop - assigned();
+function log(t, c = "") { S.log.unshift({ d: S.day, t, c }); if (S.log.length > 60) S.log.pop(); }
+
+// ---------------------------------------------------------------- simulation
+function jobMult(k) {
+  const t = S.tech;
+  return { woodcutter: t.axes ? 1.3 : 1, farmer: t.rotation ? 1.3 : 1, quarrier: t.picks ? 1.4 : 1, smith: t.bellows ? 1.5 : 1 }[k] || 1;
+}
+function hearthBurn(se = season()) {
+  let b = se === 3 ? 2 + S.pop * 0.35 : 1 + S.pop * 0.1;
+  if (se === 3 && S.blizzard > 0) b *= 1.5;
+  if (S.tech.insul) b *= 0.7;
+  if (se === 3) b -= (S.built.stonehouse || 0) * 0.15;
+  return Math.max(0.5, b);
+}
+// net change per day for the current setup (used for display and forecasts)
+function rates(se = season()) {
+  const r = { food: 0, wood: 0, stone: 0, tools: 0, know: 0 };
+  const toolF = S.res.tools > 0 ? 1 : 0.75;
+  let workers = 0;
+  for (const j of JOBS) {
+    const n = S.jobs[j.k] || 0; if (!n || j.k === "builder") { workers += n; continue; }
+    workers += n;
+    let s = j.sea[se]; if (j.k === "fisher" && se === 3 && S.tech.smoke) s = 1;
+    for (const [res, v] of Object.entries(j.out)) r[res] += n * v * s * toolF * jobMult(j.k);
+    if (j.use) for (const [res, v] of Object.entries(j.use)) r[res] -= n * v * jobMult(j.k);
+  }
+  r.food -= S.pop;
+  r.wood -= hearthBurn(se);
+  r.tools -= workers * 0.01 * (S.tech.bellows ? 0.7 : 1);
+  return r;
+}
+function buildRate(se = season()) { return (S.jobs.builder || 0) * JK.builder.sea[se] * (S.res.tools > 0 ? 1 : 0.75); }
+
+function tick() {
+  const se = season(), r = rates(se), cp = caps();
+  // smiths only work if they have inputs
+  if (S.jobs.smith && (S.res.wood < 1 || S.res.stone < 0.5)) { const n = S.jobs.smith * jobMult("smith"); r.tools -= n * 0.5; r.wood += n; r.stone += n * 0.5; }
+  for (const k in r) S.res[k] += r[k];
+  // spoilage of food above a small base, slower with a granary or smokehouse
+  const sp = 0.005 * (S.built.granary ? 0.5 : 1) * (S.tech.smoke ? 0.6 : 1);
+  if (S.res.food > 40) S.res.food -= (S.res.food - 40) * sp;
+  for (const k in cp) S.res[k] = Math.min(S.res[k], cp[k]);
+  S.res.stone = Math.max(0, S.res.stone); S.res.tools = Math.max(0, S.res.tools); S.res.know = Math.max(0, S.res.know);
+  const death = S.tech.herbs ? 0.5 : 1;
+  if (S.res.food < 0) { S.res.food = 0; if (rnd() < 0.15 * death) lose("starved"); }
+  if (S.res.wood < 0) { S.res.wood = 0; if (se === 3 && rnd() < 0.25 * death) lose("froze in the cold"); }
+  // construction
+  let br = buildRate(se);
+  while (br > 0 && S.queue.length) {
+    const q = S.queue[0], use = Math.min(br, q.need - q.done); q.done += use; br -= use;
+    if (q.done >= q.need - 1e-9) { S.queue.shift(); S.built[q.k] = (S.built[q.k] || 0) + 1; log(`${BK[q.k].n} finished.`, "good"); if (q.k === "lantern") return win(); }
+  }
+  // growth
+  if (S.pop < housing() && S.res.food > S.pop * 10 && se < 2) {
+    S.growT += 1;
+    if (S.growT >= (S.tech.herbs ? 5 : 7)) { S.growT = 0; S.pop++; S.stats.born++; log("A child was born. One more mouth, one more pair of hands.", "good"); }
+  } else S.growT = 0;
+  if (S.blizzard > 0) S.blizzard--;
+  if (rnd() < 0.035) event(se);
+  S.day++;
+  const ns = season();
+  if (ns !== se) {
+    log(`${SEASONS[ns]} has come${ns === 3 ? ". The hearth will burn hungrily now." : ns === 0 ? `. You survived winter ${year(S.day - 1)}.` : "."}`, ns === 3 ? "bad" : ns === 0 ? "good" : "");
+    if (ns === 0 && year() > 1) S.score = year() - 1;
+  }
+  if (S.day % 5 === 0) { S.hist.push({ d: S.day, pop: S.pop, food: Math.round(S.res.food), wood: Math.round(S.res.wood) }); if (S.hist.length > 80) S.hist.shift(); }
+  if (S.pop <= 0) { S.over = { win: false }; S.speed = 0; log("The last ember has gone out.", "bad"); }
+}
+function lose(how) {
+  if (S.pop <= 0) return;
+  S.pop--; S.stats.lost++;
+  fixJobs();
+  log(`A villager ${how}.`, "bad");
+}
+function fixJobs() {
+  // remove workers from the least critical jobs when population falls
+  const order = ["scholar", "smith", "builder", "quarrier", "woodcutter", "fisher", "farmer"];
+  while (assigned() > S.pop) for (const k of order) if (S.jobs[k] > 0) { S.jobs[k]--; break; }
+}
+function event(se) {
+  const ev = [];
+  ev.push(() => { if (S.pop < housing()) { const n = Math.min(ri(1, 2), housing() - S.pop); S.pop += n; log(`${n === 1 ? "A wanderer" : "Two wanderers"} saw your smoke and joined the village.`, "good"); } else log("Wanderers passed by, but there was no room to house them.", ""); });
+  ev.push(() => { const l = Math.round(S.res.food * 0.15); S.res.food -= l; log(`Wolves raided the stores: −${l} food.`, "bad"); });
+  if (se === 3) ev.push(() => { S.blizzard = 4; log("A blizzard rolls in: the hearth burns 50% more wood for a few days.", "bad"); });
+  if (se === 1 || se === 2) ev.push(() => { S.res.food = Math.min(caps().food, S.res.food + 30); log("Wild berries everywhere: +30 food.", "good"); });
+  ev.push(() => { if (rnd() < (S.tech.herbs ? 0.3 : 0.6)) lose("fell sick and died"); else log("A fever spread, but everyone recovered.", "good"); });
+  ev.push(() => { if (S.res.wood >= 30) { S.res.wood -= 30; S.res.tools = Math.min(caps().tools, S.res.tools + 10); log("A trader swapped 10 tools for 30 wood.", "good"); } });
+  ev.push(() => { S.res.know += 8; log("An old traveler shared stories by the fire: +8 knowledge.", "good"); });
+  ev[ri(0, ev.length - 1)]();
+}
+function win() {
+  S.over = { win: true }; S.speed = 0;
+  log("The Great Lantern blazes over the frozen wild. Emberfall will never be lost in the dark again.", "good");
+}
+
+// winter forecast: what it takes to get through the next winter with the current setup
+function forecast() {
+  const se = season(), toWinter = se === 3 ? 0 : (3 - se) * SEASON_DAYS - (sday() - 1);
+  const winterLeft = se === 3 ? SEASON_DAYS - sday() + 1 : SEASON_DAYS;
+  const wr = rates(3);
+  const needWood = Math.max(0, -wr.wood * winterLeft), needFood = Math.max(0, -wr.food * winterLeft);
+  return { toWinter, winterLeft, needWood, needFood, inWinter: se === 3 };
+}
+
+// ---------------------------------------------------------------- actions
+const A = {};
+A.tab = t => { ui.tab = t; };
+A.speed = i => { S.speed = +i; };
+A.job = arg => {
+  const [k, d] = arg.split(":"); const j = JK[k];
+  if (d === "+") { if (idle() <= 0 || (S.jobs[k] || 0) >= slots(j)) return; S.jobs[k] = (S.jobs[k] || 0) + 1; }
+  else if (d === "-") { if (!S.jobs[k]) return; S.jobs[k]--; }
+  else if (d === "max") { const n = Math.min(slots(j) - (S.jobs[k] || 0), idle()); if (n > 0) S.jobs[k] = (S.jobs[k] || 0) + n; }
+  else if (d === "0") S.jobs[k] = 0;
+};
+const canPay = c => Object.entries(c).every(([k, v]) => S.res[k] >= v);
+const isLocked = b => (b.req && !S.tech[b.req]);
+const atMax = b => b.max && ((S.built[b.k] || 0) + S.queue.filter(q => q.k === b.k).length) >= b.max;
+A.build = k => {
+  const b = BK[k]; if (isLocked(b) || atMax(b) || !canPay(b.cost)) return;
+  for (const [r, v] of Object.entries(b.cost)) S.res[r] -= v;
+  S.queue.push({ k, done: 0, need: b.work });
+  if (!S.jobs.builder) log(`${b.n} is queued, but nobody is building. Assign a builder.`, "bad");
+};
+A.cancel = i => { const q = S.queue[+i]; if (!q) return; const b = BK[q.k]; for (const [r, v] of Object.entries(b.cost)) S.res[r] += Math.round(v * 0.5); S.queue.splice(+i, 1); log(`Cancelled ${b.n}; half the materials recovered.`); };
+A.up = i => { i = +i; if (i <= 0) return; const q = S.queue; [q[i - 1], q[i]] = [q[i], q[i - 1]]; };
+A.research = k => { const t = TK[k]; if (S.tech[k] || S.res.know < t.c) return; S.res.know -= t.c; S.tech[k] = true; log(`Researched ${t.n}.`, "good"); };
+A.intro = () => { S.intro = true; S.speed = 1; };
+A.help = () => { ui.sheet = "intro"; S.speed = 0; };
+A.closeHelp = () => { ui.sheet = null; S.intro = true; if (!S.speed) S.speed = 1; };
+A.restart = () => { ui.sheet = "restart"; };
+A.restartYes = () => { S = newState(); ui = { tab: "jobs", sheet: null }; save(); };
+A.close = () => { ui.sheet = null; };
+A.continueAfter = () => { S.over.seen = true; };
+
+// ---------------------------------------------------------------- views
+function render() {
+  renderHud(); renderMain(); renderNav(); renderSheet();
+}
+function renderHud() {
+  const r = rates(), cp = caps(), f = forecast();
+  let warn = "";
+  if (f.inWinter) {
+    const short = S.res.wood < f.needWood || S.res.food < f.needFood;
+    warn = `<div class="warn ${short ? "bad" : "ok"}">Winter: ${f.winterLeft} days left. Needs about ${fmt(f.needWood)} wood and ${fmt(f.needFood)} food at today's rates.${short ? " You're short!" : ""}</div>`;
+  } else if (f.toWinter <= 30) {
+    const short = S.res.wood < f.needWood || S.res.food < f.needFood;
+    warn = `<div class="warn ${short ? "" : "ok"}">Winter in ${f.toWinter} days. To get through it you'll want about ${fmt(f.needWood)} wood and ${fmt(f.needFood)} food stored (you have ${fmt(S.res.wood)} and ${fmt(S.res.food)}).${f.needFood > cp.food ? ` Your granary space (${cp.food}) is too small: build a granary or a fishing dock.` : ""}${f.needWood > cp.wood ? ` Your wood storage (${cp.wood}) is too small: build a storehouse.` : ""}</div>`;
+  }
+  if (S.queue.length && !S.jobs.builder) warn += `<div class="warn">Construction is waiting: assign a builder.</div>`;
+  if (idle() > 0) warn += `<div class="warn">${idle()} idle villager${idle() > 1 ? "s" : ""}: give them a job.</div>`;
+  document.getElementById("hud").innerHTML = `<div class="row"><div class="when">Year ${year()} · ${SEASONS[season()]} ${sday()}<small>Villagers ${S.pop}/${housing()} · idle ${idle()}</small></div>
+    <div class="spd row">${SPEEDS.map((v, i) => `<button data-a="speed" data-v="${i}" class="${S.speed === i ? "on" : ""}" aria-label="${v ? v + "x speed" : "Pause"}">${v ? v + "×" : "❚❚"}</button>`).join("")}<button data-a="help" aria-label="How to play">?</button></div></div>
+    <div class="res">${RES.map(x => `<div class="r"><span style="color:${x.c}">${x.n}</span><br><b>${fmt(S.res[x.k])}</b>${x.k !== "know" ? `<span class="cap">/${fmt(cp[x.k])}</span>` : ""} <span class="d ${r[x.k] >= 0 ? "pos" : "neg"}">${sgn(r[x.k])}/d</span></div>`).join("")}
+    <div class="r"><span style="color:#ff9a3c">Hearth</span><br><b>${fmt(hearthBurn())}</b> <span class="d muted">wood/day</span></div></div>${warn}`;
+}
+function renderMain() {
+  const m = document.getElementById("main");
+  if (ui.tab === "jobs") {
+    m.innerHTML = `<div class="card">${JOBS.map(j => {
+      const n = S.jobs[j.k] || 0, sl = slots(j), have = !j.b || S.built[j.b];
+      let s = j.sea[season()]; if (j.k === "fisher" && season() === 3 && S.tech.smoke) s = 1;
+      const out = Object.entries(j.out).map(([r, v]) => `${fmt(v * s * jobMult(j.k))} ${r === "know" ? "knowledge" : r}`).join(", ");
+      return `<div class="it"><div class="t"><b>${j.n}</b><span class="muted">${have ? (j.k === "builder" ? `${S.queue.length ? `Queue: ${S.queue.length} project${S.queue.length > 1 ? "s" : ""}` : "Nothing queued"}` : `${out || "—"} each/day${j.use ? `, uses ${Object.entries(j.use).map(([r, v]) => v + " " + r).join(" + ")}` : ""}`) : `Build a ${BK[j.b].n.toLowerCase()} first`} · ${j.d}</span></div>
+        <div class="row pm"><button data-a="job" data-v="${j.k}:-" ${n ? "" : "disabled"} aria-label="Remove ${j.n}">−</button><div class="cnt">${n}<small>${j.b ? "of " + sl : ""}</small></div><button data-a="job" data-v="${j.k}:+" ${idle() > 0 && n < sl ? "" : "disabled"} aria-label="Add ${j.n}">+</button></div></div>`;
+    }).join("")}</div><p class="muted">Every villager eats 1 food a day. Tools wear out as people work; with no tools, everyone works at 75%.</p>`;
+  } else if (ui.tab === "build") {
+    let q = "";
+    if (S.queue.length) q = `<div class="card"><b>Construction queue</b> <span class="muted">· ${fmt(buildRate())} work/day from ${S.jobs.builder || 0} builder${S.jobs.builder === 1 ? "" : "s"}</span>${S.queue.map((x, i) => `<div class="it"><div class="t"><b>${BK[x.k].n}</b><div class="bar"><i style="width:${x.done / x.need * 100}%"></i></div><span class="muted">${Math.floor(x.done)}/${x.need} work${buildRate() > 0 ? ` · about ${Math.ceil((x.need - x.done + S.queue.slice(0, i).reduce((a, y) => a + y.need - y.done, 0)) / buildRate())} days` : ""}</span></div>${i ? `<button data-a="up" data-v="${i}" aria-label="Move up">↑</button>` : ""}<button data-a="cancel" data-v="${i}" aria-label="Cancel">✕</button></div>`).join("")}</div>`;
+    m.innerHTML = q + `<div class="card">${BUILDS.filter(b => !isLocked(b) || b.k === "lantern" || b.k === "stonehouse").map(b => {
+      const lk = isLocked(b), mx = atMax(b);
+      return `<div class="it"><div class="t"><b>${b.n}${S.built[b.k] ? `<span class="tag">${S.built[b.k]} built</span>` : ""}</b><span class="muted">${b.d}${lk ? ` Needs ${TK[b.req].n} research.` : ""}</span><br><span class="muted">${Object.entries(b.cost).map(([r, v]) => `<span class="${S.res[r] >= v ? "" : "neg"}">${v} ${r}</span>`).join(" · ")} · ${b.work} work</span></div>
+        <button class="p" data-a="build" data-v="${b.k}" ${lk || mx || !canPay(b.cost) ? "disabled" : ""}>${mx ? "Done" : "Build"}</button></div>`;
+    }).join("")}</div>`;
+  } else if (ui.tab === "research") {
+    m.innerHTML = `<div class="card">${S.built.library ? "" : `<p class="muted">Knowledge comes from scholars, who need a library. Travelers bring a little too.</p>`}${TECH.map(t => `<div class="it"><div class="t"><b>${t.n}${S.tech[t.k] ? '<span class="tag">known</span>' : ""}</b><span class="muted">${t.d}</span></div>${S.tech[t.k] ? "" : `<button class="p" data-a="research" data-v="${t.k}" ${S.res.know >= t.c ? "" : "disabled"}>${t.c} know.</button>`}</div>`).join("")}</div>`;
+  } else {
+    const h = S.hist.slice(-40), mx = Math.max(10, ...h.map(x => Math.max(x.food, x.wood)));
+    const line = (k, c) => h.length > 1 ? `<polyline fill="none" stroke="${c}" stroke-width="2" points="${h.map((x, i) => `${i / (h.length - 1) * 300},${100 - x[k] / mx * 95}`).join(" ")}"/>` : "";
+    m.innerHTML = `<div class="card"><b>Stores over time</b> <span class="muted">· <span style="color:#ffcf7a">food</span>, <span style="color:#d39a5b">wood</span></span><svg viewBox="0 0 300 100" style="width:100%;height:110px;display:block;margin-top:6px" preserveAspectRatio="none">${line("food", "#ffcf7a")}${line("wood", "#d39a5b")}</svg>
+      <div class="muted">Born ${S.stats.born} · lost ${S.stats.lost} · winters survived ${Math.max(0, year() - 1)}</div></div>
+      <div class="card log">${S.log.length ? S.log.map(l => `<p class="${l.c}"><span>Y${year(l.d)} ${SEASONS[season(l.d)].slice(0, 3)} ${sday(l.d)}</span>${l.t}</p>`).join("") : "<p class='muted'>Nothing yet.</p>"}</div>
+      <div class="row"><button data-a="restart" style="flex:1">Start a new village</button></div><p class="muted" style="text-align:center">Emberfall v${VERSION} · saves in this browser</p>`;
+  }
+}
+function renderNav() {
+  document.getElementById("nav").innerHTML = [["jobs", "Jobs"], ["build", "Build"], ["research", "Research"], ["log", "Chronicle"]].map(([k, l]) => `<button data-a="tab" data-v="${k}" class="${ui.tab === k ? "on" : ""}">${l}${k === "build" && S.queue.length ? ` (${S.queue.length})` : ""}</button>`).join("");
+}
+function renderSheet() {
+  const el = document.getElementById("sheet");
+  if (!S.intro || ui.sheet === "intro") {
+    el.innerHTML = `<div class="sheet"><div><h2>Emberfall</h2><p>Your little village sits at the edge of a frozen wild. Keep the hearth burning, keep bellies full, and grow strong enough to build <b>the Great Lantern</b>.</p>
+      <p><b>Growth:</b> new villagers are born in spring and summer when there's spare food and housing. More hands, but more mouths for winter.</p>
+      <p><b>Jobs:</b> assign villagers with − and +. Farms, camps, docks and other buildings create job slots.</p>
+      <p><b>Seasons:</b> each lasts 20 days. Stockpile from spring to autumn: in winter, farms stop and the hearth burns far more wood. Watch the winter forecast at the top.</p>
+      <p><b>Build</b> with materials and builders, <b>research</b> with knowledge from scholars. Run out of food and people starve; run out of wood in winter and they freeze.</p>
+      <div class="row"><button class="p" style="flex:1" data-a="${S.intro ? "closeHelp" : "intro"}">${S.intro ? "Back to the village" : "Light the hearth"}</button></div></div></div>`;
+  } else if (ui.sheet === "restart") {
+    el.innerHTML = `<div class="sheet"><div><h2>Start over?</h2><p>Your current village will be lost.</p><div class="row"><button style="flex:1" data-a="close">Keep playing</button><button class="p" style="flex:1" data-a="restartYes">New village</button></div></div></div>`;
+  } else if (S.over && !S.over.seen) {
+    el.innerHTML = `<div class="sheet"><div><h2>${S.over.win ? "The Lantern is lit" : "The hearth went cold"}</h2><p>${S.over.win ? `In year ${year()}, with ${S.pop} villagers, Emberfall lit the Great Lantern. ${S.stats.lost} were lost along the way.` : `Emberfall lasted until year ${year()}, ${SEASONS[season()].toLowerCase()}.`}</p>
+      <div class="row"><button style="flex:1" data-a="continueAfter">${S.over.win ? "Keep playing" : "Look around"}</button><button class="p" style="flex:1" data-a="restartYes">New village</button></div></div></div>`;
+  } else el.innerHTML = "";
+}
+
+// ---------------------------------------------------------------- scene
+const cv = document.getElementById("scene"), ctx = cv.getContext("2d");
+let W = 0, H = 0, flakes = [], walkers = [];
+function resize() { const dpr = Math.min(2, window.devicePixelRatio || 1); W = cv.clientWidth; H = cv.clientHeight; cv.width = W * dpr; cv.height = H * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); }
+// deterministic plot positions for buildings around the hearth
+function plots() {
+  const list = [];
+  const order = ["hut", "farm", "camp", "dock", "quarry", "granary", "shed", "forge", "library", "stonehouse", "lantern"];
+  let li = 0, ri2 = 0;
+  for (const k of order) {
+    const n = Math.min(S.built[k] || 0, 6);
+    for (let i = 0; i < n; i++) {
+      if (k === "lantern") { list.push({ k, x: 0.5, y: 0.36 }); continue; }
+      if (k === "dock") { list.push({ k, x: 0.9, y: 0.78 + i * 0.02 }); continue; }
+      const side = (li + ri2) % 2 ? 1 : -1, idx = side > 0 ? ri2++ : li++;
+      const col = Math.floor(idx / 2), row = idx % 2;
+      list.push({ k, x: 0.5 + side * (0.12 + col * 0.075), y: 0.62 + row * 0.16 + (col % 2) * 0.03 });
+    }
+  }
+  return list;
+}
+function drawScene(t) {
+  if (!W) resize();
+  const se = season(), frac = (S.day % SEASON_DAYS) / SEASON_DAYS;
+  const skies = [["#8fc4ff", "#cfe6ff"], ["#6fb3ff", "#bfe0ff"], ["#ff9e6e", "#ffd7a8"], ["#2a3352", "#6f7fa6"]];
+  const g = ctx.createLinearGradient(0, 0, 0, H); g.addColorStop(0, skies[se][0]); g.addColorStop(1, skies[se][1]);
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  // mountains
+  ctx.fillStyle = se === 3 ? "#56607e" : "#5c6f8f";
+  ctx.beginPath(); ctx.moveTo(0, H * 0.5); for (let i = 0; i <= 8; i++) ctx.lineTo(i / 8 * W, H * (0.3 + ((i * 37) % 5) * 0.04)); ctx.lineTo(W, H * 0.5); ctx.fill();
+  ctx.fillStyle = "#eef3ff"; for (let i = 1; i < 8; i += 2) { const x = i / 8 * W, y = H * (0.3 + ((i * 37) % 5) * 0.04); ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - 12, y + 10); ctx.lineTo(x + 12, y + 10); ctx.fill(); }
+  // ground
+  const grounds = ["#6fae5a", "#5d9e4a", "#a7894a", "#e8eef7"];
+  ctx.fillStyle = grounds[se]; ctx.fillRect(0, H * 0.5, W, H * 0.5);
+  // lake
+  ctx.fillStyle = se === 3 ? "#cfe3f5" : "#4f8fcf"; ctx.beginPath(); ctx.ellipse(W * 0.95, H * 0.86, W * 0.16, H * 0.1, 0, 0, 7); ctx.fill();
+  // pine forest at left
+  for (let i = 0; i < 7; i++) { const x = W * (0.02 + i * 0.035), y = H * (0.56 + (i % 2) * 0.05); tree(x, y, 14 + (i % 3) * 3, se); }
+  // buildings
+  const pl = plots().sort((a, b) => a.y - b.y);
+  for (const p of pl) building(p.k, p.x * W, p.y * H, se, t);
+  // construction scaffold for the first queue item
+  if (S.queue.length) { const q = S.queue[0], x = q.k === "lantern" ? W * 0.5 : W * 0.5 + 0.12 * W * (pl.length % 2 ? 1 : -1), y = q.k === "lantern" ? H * 0.36 : H * 0.94; ctx.strokeStyle = "#8a6a44"; ctx.lineWidth = 2; const h = q.k === "lantern" ? H * 0.28 * (q.done / q.need) + 8 : 16; ctx.strokeRect(x - 10, y - h, 20, h); ctx.beginPath(); ctx.moveTo(x - 10, y); ctx.lineTo(x + 10, y - h); ctx.stroke(); }
+  // hearth
+  const hx = W * 0.5, hy = H * 0.66, fuel = clamp(S.res.wood / 40, 0, 1);
+  const glow = ctx.createRadialGradient(hx, hy, 2, hx, hy, 40 + 30 * fuel); glow.addColorStop(0, `rgba(255,170,60,${0.25 + 0.4 * fuel})`); glow.addColorStop(1, "rgba(255,170,60,0)");
+  ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(hx, hy, 70, 0, 7); ctx.fill();
+  ctx.fillStyle = "#5a4a3a"; ctx.beginPath(); ctx.ellipse(hx, hy + 4, 14, 5, 0, 0, 7); ctx.fill();
+  if (S.res.wood > 0) for (let i = 0; i < 3; i++) { const f = Math.sin(t * 9 + i * 2) * 2; ctx.fillStyle = ["#ffcf5a", "#ff9a3c", "#ff6a2c"][i]; ctx.beginPath(); ctx.moveTo(hx - 8 + i * 2, hy + 2); ctx.quadraticCurveTo(hx + f, hy - (14 + 8 * fuel) + i * 4, hx + 8 - i * 2, hy + 2); ctx.fill(); }
+  // villagers
+  while (walkers.length < Math.min(S.pop, 30)) walkers.push({ x: rnd(), y: 0.62 + rnd() * 0.3, v: (rnd() - 0.5) * 0.05, c: `hsl(${ri(0, 360)} 45% 45%)` });
+  walkers.length = Math.min(walkers.length, S.pop, 30);
+  for (const w of walkers) {
+    if (S.speed) { w.x += w.v * 0.016 * SPEEDS[S.speed]; if (w.x < 0.08 || w.x > 0.85) w.v *= -1; }
+    const x = w.x * W, y = w.y * H, b = S.speed ? Math.abs(Math.sin(t * 8 + w.x * 50)) * 1.5 : 0;
+    ctx.fillStyle = w.c; ctx.fillRect(x - 2.5, y - 8 - b, 5, 7); ctx.fillStyle = "#f2d0b0"; ctx.beginPath(); ctx.arc(x, y - 10 - b, 2.5, 0, 7); ctx.fill();
+  }
+  // snow / leaves
+  if (se === 3 || se === 2) {
+    while (flakes.length < (se === 3 ? (S.blizzard ? 140 : 60) : 18)) flakes.push({ x: rnd() * W, y: rnd() * H, s: 1 + rnd() * 2 });
+    if (se === 2) flakes.length = Math.min(flakes.length, 18);
+    for (const f of flakes) { if (S.speed) { f.y += f.s * (S.blizzard ? 1.6 : 0.6); f.x += S.blizzard ? 2.5 : Math.sin(t + f.s) * 0.3; } if (f.y > H) { f.y = -4; f.x = rnd() * W; } if (f.x > W) f.x = 0; ctx.fillStyle = se === 3 ? "#fff" : "#d9772e"; ctx.fillRect(f.x, f.y, f.s + (se === 2 ? 1 : 0), f.s); }
+  } else flakes.length = 0;
+  // night tint in winter
+  if (se === 3) { ctx.fillStyle = "rgba(20,25,60,0.18)"; ctx.fillRect(0, 0, W, H); }
+  // label
+  ctx.fillStyle = "rgba(0,0,0,.35)"; ctx.fillRect(8, 8, 150, 22); ctx.fillStyle = "#fff"; ctx.font = "bold 13px Trebuchet MS, sans-serif"; ctx.fillText(`${SEASONS[se]} · day ${sday()} of ${SEASON_DAYS}`, 14, 24);
+  ctx.fillStyle = "rgba(255,255,255,.5)"; ctx.fillRect(8, 32, 150 * frac, 3);
+}
+function tree(x, y, h, se) {
+  ctx.fillStyle = "#5a3d24"; ctx.fillRect(x - 1.5, y - 3, 3, 5);
+  ctx.fillStyle = se === 3 ? "#3e6a5a" : "#2f6b3c";
+  ctx.beginPath(); ctx.moveTo(x, y - h - 4); ctx.lineTo(x - h * 0.45, y - 2); ctx.lineTo(x + h * 0.45, y - 2); ctx.fill();
+  if (se === 3) { ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.moveTo(x, y - h - 4); ctx.lineTo(x - h * 0.18, y - h * 0.6); ctx.lineTo(x + h * 0.18, y - h * 0.6); ctx.fill(); }
+}
+function house(x, y, w, h, wall, roof, se) {
+  ctx.fillStyle = wall; ctx.fillRect(x - w / 2, y - h, w, h);
+  ctx.fillStyle = se === 3 ? "#f4f8ff" : roof; ctx.beginPath(); ctx.moveTo(x - w / 2 - 3, y - h); ctx.lineTo(x, y - h - w * 0.45); ctx.lineTo(x + w / 2 + 3, y - h); ctx.fill();
+  ctx.fillStyle = "#3a2a1a"; ctx.fillRect(x - 2.5, y - 7, 5, 7);
+  ctx.fillStyle = se === 3 || se === 2 ? "#ffd36b" : "#2a3a4a"; ctx.fillRect(x + w / 4 - 2, y - h + 4, 4, 4);
+}
+function building(k, x, y, se, t) {
+  if (k === "hut") house(x, y, 20, 12, "#9a6b45", "#7a3b2a", se);
+  else if (k === "stonehouse") house(x, y, 26, 15, "#9aa0ad", "#5a3b4a", se);
+  else if (k === "farm") { ctx.fillStyle = se === 3 ? "#f3f6fb" : se === 2 ? "#d8b04a" : "#8bc34a"; ctx.fillRect(x - 18, y - 10, 36, 12); ctx.strokeStyle = "rgba(0,0,0,.18)"; for (let i = -14; i < 18; i += 6) { ctx.beginPath(); ctx.moveTo(x + i, y - 10); ctx.lineTo(x + i, y + 2); ctx.stroke(); } }
+  else if (k === "camp") { tree(x - 8, y, 16, se); tree(x + 6, y - 2, 14, se); ctx.fillStyle = "#8a5a32"; for (let i = 0; i < 3; i++) ctx.fillRect(x - 10 + i * 2, y - 2 - i * 3, 16, 3); }
+  else if (k === "dock") { ctx.fillStyle = "#7a5a3a"; ctx.fillRect(x - 22, y - 3, 22, 4); ctx.fillRect(x - 20, y, 2, 5); ctx.fillRect(x - 6, y, 2, 5); }
+  else if (k === "quarry") { ctx.fillStyle = "#8d93a0"; ctx.beginPath(); ctx.moveTo(x - 16, y); ctx.lineTo(x - 8, y - 14); ctx.lineTo(x + 4, y - 9); ctx.lineTo(x + 14, y); ctx.fill(); ctx.fillStyle = "#6c717c"; ctx.fillRect(x + 6, y - 5, 6, 5); }
+  else if (k === "granary") { ctx.fillStyle = "#c99a5a"; ctx.fillRect(x - 9, y - 18, 18, 18); ctx.fillStyle = se === 3 ? "#f4f8ff" : "#8a4a2a"; ctx.beginPath(); ctx.ellipse(x, y - 18, 10, 6, 0, Math.PI, 0); ctx.fill(); }
+  else if (k === "shed") { ctx.fillStyle = "#7d5a3c"; ctx.fillRect(x - 14, y - 10, 28, 10); ctx.fillStyle = se === 3 ? "#f4f8ff" : "#4f3a2a"; ctx.fillRect(x - 16, y - 13, 32, 4); }
+  else if (k === "forge") { house(x, y, 22, 12, "#6e6a72", "#3a2f35", se); ctx.fillStyle = "#4a4448"; ctx.fillRect(x + 6, y - 26, 5, 12); ctx.fillStyle = `rgba(255,${120 + Math.sin(t * 6) * 40},40,.9)`; ctx.fillRect(x - 8, y - 7, 5, 5); }
+  else if (k === "library") { ctx.fillStyle = "#b9a58a"; ctx.fillRect(x - 15, y - 16, 30, 16); ctx.fillStyle = se === 3 ? "#f4f8ff" : "#5a4a7a"; ctx.beginPath(); ctx.moveTo(x - 18, y - 16); ctx.lineTo(x, y - 26); ctx.lineTo(x + 18, y - 16); ctx.fill(); ctx.fillStyle = "#e9dfc9"; for (let i = -10; i <= 10; i += 5) ctx.fillRect(x + i - 1, y - 14, 2, 14); }
+  else if (k === "lantern") {
+    ctx.fillStyle = "#6f6a7a"; ctx.beginPath(); ctx.moveTo(x - 12, y + 20); ctx.lineTo(x - 5, y - 40); ctx.lineTo(x + 5, y - 40); ctx.lineTo(x + 12, y + 20); ctx.fill();
+    const lg = ctx.createRadialGradient(x, y - 48, 2, x, y - 48, 90); lg.addColorStop(0, "rgba(255,230,140,.95)"); lg.addColorStop(1, "rgba(255,200,80,0)");
+    ctx.fillStyle = lg; ctx.beginPath(); ctx.arc(x, y - 48, 90, 0, 7); ctx.fill(); ctx.fillStyle = "#fff3c4"; ctx.beginPath(); ctx.arc(x, y - 48, 7, 0, 7); ctx.fill();
+  }
+}
+
+// ---------------------------------------------------------------- loop, input, save
+document.addEventListener("click", e => {
+  const el = e.target.closest("[data-a]"); if (!el) return;
+  const f = A[el.dataset.a]; if (!f) return;
+  f(el.dataset.v ?? ""); render(); save();
+});
+function save() { try { localStorage.setItem(SAVE, JSON.stringify(S)); } catch (e) { } }
+function load() { try { const d = JSON.parse(localStorage.getItem(SAVE) || "null"); if (d && d.v === 1) return Object.assign(newState(), d); } catch (e) { } return newState(); }
+let last = 0, acc = 0, saveT = 0, hudT = 0;
+function frame(ms) {
+  const t = ms / 1000, dt = last ? Math.min(0.25, t - last) : 0; last = t;
+  const paused = !S.intro || ui.sheet || (S.over && !S.over.seen);
+  if (!paused && SPEEDS[S.speed] && !(S.over && !S.over.win)) {
+    acc += dt * SPEEDS[S.speed];
+    let n = 0;
+    while (acc >= DAY_SEC && n < 8) { acc -= DAY_SEC; tick(); n++; if (S.over && !S.over.seen) break; }
+    if (n) render();
+  }
+  drawScene(t);
+  saveT += dt; if (saveT > 4) { saveT = 0; save(); }
+  requestAnimationFrame(frame);
+}
+window.addEventListener("resize", resize);
+document.addEventListener("visibilitychange", () => { if (document.hidden) save(); });
+S = load();
+render();
+requestAnimationFrame(frame);
+window.__ember = { get S() { return S; }, tick, rates, A, forecast, render, newState, set(s) { S = s; } };
+}
+</script>
+</body>
+</html>
